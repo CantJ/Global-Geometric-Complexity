@@ -244,14 +244,17 @@ EcoDatSample <- EcoTypeDat %>%
 
 # Removed unused factor levels
 EcoDatSample$EcosystemType <- droplevels(EcoDatSample$EcosystemType)
+# Scale complexity variables
+EcoDatSample$D_scaled <- scale(EcoDatSample$D, center = T, scale = T)
+EcoDatSample$R_scaled <- scale(EcoDatSample$R, center = T, scale = T)
 
 # Fit multinomial logistic model
-EcoMod <- multinom(EcosystemType ~ D + R, data = EcoDatSample)
+EcoMod <- multinom(EcosystemType ~ D_scaled + R_scaled, data = EcoDatSample, maxit = 500)
 # Explore effect of dropping terms
-EcoModD <- multinom(EcosystemType ~ D, data = EcoDatSample)
-EcoModR <- multinom(EcosystemType ~ R, data = EcoDatSample)
+EcoModD <- multinom(EcosystemType ~ D_scaled, data = EcoDatSample, maxit = 500)
+EcoModR <- multinom(EcosystemType ~ R_scaled, data = EcoDatSample, maxit = 500)
 # Repeat model without structural metrics to generate baseline null model.
-null_EcoMod <- multinom(EcosystemType ~ 1, data = EcoDatSample)
+null_EcoMod <- multinom(EcosystemType ~ 1, data = EcoDatSample, maxit = 500)
 # Use Likelihood Ratio Test to determine if structural metrics explain a significant amount of variance compared to null model
 lmtest::lrtest(null_EcoMod, EcoModD, EcoModR, EcoMod)
 AIC(EcoModD, EcoModR, EcoMod)
