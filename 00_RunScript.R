@@ -2,7 +2,7 @@
 # mediate the configuration of natural and human communities.
 
 # Primary Author: James Cant
-# Date last modified: June 2026
+# Date last modified: Dec 2026
 # ------------------------------------------------------------------------------
 
 # clear working directory
@@ -28,7 +28,7 @@ if(inlaSetup == TRUE) {
 pkges <- c('tidyr', 'dplyr', 'reshape2', 'terra', 'sf', 'sp', 'raster', 'data.table', 'rcompanion', 'arrow', 'readr',
            'habtools', 'parallel', 'doParallel', 'mFD', 'forcats', 'ggh4x', 'xpectr', 'pbapply', 'gmodels', 'spsUtil', 
            'stringr', 'ggplot2', 'ggridges', 'hexbin', 'fishualize', 'viridis', 'brms', 'tidybayes', 'ggdist', 'gtools', 
-           'ggeffects', 'bayestestR', 'BayesFactor', 'mgcv', 'qbrms', 'nnet', 'lmtest', 'marginaleffects')
+           'ggeffects', 'bayestestR', 'BayesFactor', 'mgcv', 'qbrms', 'nnet', 'lmtest', 'marginaleffects', 'INLA', 'inlabru', 'fmesher')
 
 # Install all packages required across the scripts (unless already installed on the system)
 install.packages(setdiff(pkges, rownames(installed.packages())))

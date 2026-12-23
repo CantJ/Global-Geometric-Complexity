@@ -1,6 +1,6 @@
 # This script explores the extent too which structural complexity mediates island biodiversity.
 
-# Date last modified: June 2026
+# Date last modified: Dec 2026
 # Primary Author: James Cant
 # -----------------------------------------------------------------------------------------
 
@@ -331,109 +331,106 @@ IslandData$Archipelago <- as.factor(IslandData$Archipelago)
 ##### Biodiversity and complexity
 # Implement species-area/complexity models.
 
+# Scale Variables
+# Scale complexity variables
+IslandDataScaled <- IslandData
+vars <- c( "AreaKM2", "HPI", "Isolation", "absLat", "D",  "R", "H", "SpRich", "FRich2")
+IslandDataScaled[vars] <- lapply(IslandData[vars], scale)
+
 #### Species Richness
 # Determine most suitable model distribution
 if(FirstRun == TRUE) { 
   # Linear models
-  linMod1 <- add_criterion(brm(formula = SpRich ~ AreaKM2 + (AreaKM2|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 1200), 'loo')
-  linMod2 <- add_criterion(brm(formula = SpRich ~ R * AreaKM2 + (R|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 15999), 'loo')
-  linMod3 <- add_criterion(brm(formula = SpRich ~ D * AreaKM2 + (D|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 12268), 'loo')
-  linMod4 <- add_criterion(brm(formula = SpRich ~ H * AreaKM2 + (H|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 57728), 'loo')
+  linMod1 <- add_criterion(brm(formula = SpRich ~ AreaKM2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, 
+                 data = IslandDataScaled, family = 'gaussian', iter = 2000, chains = 1, seed = 1200), 'loo')
+  linMod2 <- add_criterion(brm(formula = SpRich ~ D * R * H * AreaKM2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, 
+                 data = IslandDataScaled, family = 'gaussian', iter = 2000, chains = 1, seed = 15999), 'loo')
   # Quadratic models
-  polyMod1 <- add_criterion(brm(formula = SpRich ~ poly(AreaKM2, 2) + (AreaKM2|Archipelago) + absLat + Isolation + HPI,
-                  data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 1211), 'loo')
-  polyMod2 <- add_criterion(brm(formula = SpRich ~ poly(R, 2) * AreaKM2 + (R|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 46277), 'loo')
-  polyMod3 <- add_criterion(brm(formula = SpRich ~ poly(D, 2) * AreaKM2 + (D|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 12577), 'loo')
-  polyMod4 <- add_criterion(brm(formula = SpRich ~ poly(H, 2) * AreaKM2 + (H|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 19999), 'loo')
-   # Compare models
-  brms::loo_compare(linMod1, polyMod1)
-  brms::loo_compare(linMod2, polyMod2)
-  brms::loo_compare(linMod3, polyMod3)
-  brms::loo_compare(linMod4, polyMod4)
+  polyMod1 <- add_criterion(brm(formula = SpRich ~ poly(AreaKM2, 2) + (AreaKM2||Archipelago) + absLat + Isolation + HPI,
+                  data = IslandDataScaled, family = 'gaussian', iter = 2000, chains = 1, seed = 1211), 'loo')
+  polyMod2 <- add_criterion(brm(formula = SpRich ~ poly(D, 2) * poly(R, 2) * poly(H, 2) * poly(AreaKM2, 2) + (AreaKM2||Archipelago) + absLat + Isolation + HPI, 
+                 data = IslandDataScaled, family = 'gaussian', iter = 2000, chains = 1, seed = 46277), 'loo')
+  # Compare models
+  brms::loo_compare(linMod1, polyMod1) # eldp -0.5, se = 1.0
+  brms::loo_compare(linMod2, polyMod2) # Little evidence that polynomial is a significantly better fit. ELPD = -8.0999, se = 8.5000
 }
 
+# define weakly informative priors´
+priors <- c(
+  brms::prior(normal(0, 0.5), class = 'b'),
+  brms::prior(normal(0, 1), class = 'Intercept'),
+  brms::prior(exponential(1), class = 'sd'),
+  brms::prior(exponential(1), class = 'sigma'))
+
 # baseline model
-SpMod <- brm(formula = SpRich ~ AreaKM2 + (AreaKM2|Archipelago) + absLat + Isolation + HPI, # accounting for island isolation, latitude, and associated human population
-             data = IslandData, family = 'gaussian', iter = 3000, chains = 4, seed = 1200, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))  # and the random effect of Archipelago.
-SpModR <- brm(formula = SpRich ~ R * AreaKM2 + (R|Archipelago) + absLat + Isolation + HPI, # accounting for the confounding effects of island area.
-              data = IslandData, family = 'gaussian', iter = 3000, chains = 4, seed = 15999, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))
-SpModD <- brm(formula = SpRich ~ D * AreaKM2 + (D|Archipelago) + absLat + Isolation + HPI,
-              data = IslandData, family = 'gaussian', iter = 3000, chains = 4, seed = 8765, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))
-SpModH <- brm(formula = SpRich ~ H * AreaKM2 + (H|Archipelago) + absLat + Isolation + HPI, 
-              data = IslandData, family = 'gaussian', iter = 3000, chains = 4, seed = 1256, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))
+SpMod <- brm(formula = SpRich ~ AreaKM2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, # accounting for island isolation, latitude, and associated human population
+             data = IslandDataScaled, family = 'gaussian', prior = priors, iter = 4000, chains = 4, seed = 1200, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))  # and the random effect of Archipelago.
+# Adding complexity effects
+SpCompMod1 <- add_criterion(brm(formula = SpRich ~ (D * R * H * AreaKM2)^2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, # accounting for the confounding effects of island area.
+                  data = IslandDataScaled, family = 'gaussian', prior = priors, iter = 4000, chains = 4, seed = 1599, backend = 'cmdstanr', save_pars = save_pars(all = TRUE)), moment_match = TRUE, reloo = TRUE, criterion = 'loo')
+SpCompMod2 <- add_criterion(brm(formula = SpRich ~ D * R * H * AreaKM2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, # Allowing for 4th order interactions between complexity terms and island area.
+                  data = IslandDataScaled, family = 'gaussian', prior = priors, iter = 4000, chains = 4, seed = 1340, backend = 'cmdstanr', save_pars = save_pars(all = TRUE)), moment_match = TRUE, , reloo = TRUE, criterion = 'loo')
+# verify the necessity of the 4-way interaction term
+brms::loo_compare(SpCompMod1, SpCompMod2) # Very little difference between two models -2.29999, 1.6
 
 # Compare models using Bayes Factor comparison
-Sp_bfs <- bayesfactor_models(SpModD, SpModH, SpModR, denominator = SpMod, verbose = F)
+Sp_bfs <- bayesfactor_models(SpCompMod1, denominator = SpMod, verbose = F)
 print(as.matrix(Sp_bfs), show_names = TRUE)
-# Extract baseline model R2.
+# Extract model R2's
 brms::bayes_R2(SpMod)
+brms::bayes_R2(SpCompMod1)
 
 #### Functional Richness
 # Determine most suitable model distribution
 if(FirstRun == TRUE) { 
   # Linear models
-  linMod1 <- add_criterion(brm(formula = FRich2 ~ AreaKM2 + (AreaKM2|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 1215), 'loo')
-  linMod2 <- add_criterion(brm(formula = FRich2 ~ R * AreaKM2 + (R|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 2449), 'loo')
-  linMod3 <- add_criterion(brm(formula = FRich2 ~ D * AreaKM2 + (D|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 6668), 'loo')
-  linMod4 <- add_criterion(brm(formula = FRich2 ~ H * AreaKM2 + (H|Archipelago) + absLat + Isolation + HPI, 
-                 data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 5555), 'loo')
+  linMod1 <- add_criterion(brm(formula = FRich2 ~ AreaKM2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, 
+                 data = IslandDataScaled, family = 'gaussian', iter = 2000, chains = 1, seed = 1215), 'loo')
+  linMod2 <- add_criterion(brm(formula = FRich2 ~ D * R * H * AreaKM2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, 
+                 data = IslandDataScaled, family = 'gaussian', iter = 2000, chains = 1, seed = 2449), 'loo')
   # Quadratic models
-  polyMod1 <- add_criterion(brm(formula = FRich2 ~ poly(AreaKM2, 2) + (AreaKM2|Archipelago) + absLat + Isolation + HPI,
-                  data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 1231), 'loo')
-  polyMod2 <- add_criterion(brm(formula = FRich2 ~ poly(R, 2) * AreaKM2 + (R|Archipelago) + absLat + Isolation + HPI, 
-                  data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 4657), 'loo')
-  polyMod3 <- add_criterion(brm(formula = FRich2 ~ poly(D, 2) * AreaKM2 + (D|Archipelago) + absLat + Isolation + HPI, 
-                  data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 2577), 'loo')
-  polyMod4 <- add_criterion(brm(formula = FRich2 ~ poly(H, 2) * AreaKM2 + (H|Archipelago) + absLat + Isolation + HPI, 
-                  data = IslandData, family = 'gaussian', iter = 2000, chains = 1, seed = 9999), 'loo')
+  polyMod1 <- add_criterion(brm(formula = FRich2 ~ poly(AreaKM2, 2) + (AreaKM2||Archipelago) + absLat + Isolation + HPI,
+                  data = IslandDataScaled, family = 'gaussian', iter = 2000, chains = 1, seed = 1231), 'loo')
+  polyMod2 <- add_criterion(brm(formula = FRich2 ~ poly(D, 2) * poly(R, 2) * poly(H, 2) * poly(AreaKM2, 2) + (AreaKM2||Archipelago) + absLat + Isolation + HPI, 
+                  data = IslandDataScaled, family = 'gaussian', iter = 2000, chains = 1, seed = 4657), 'loo')
   
   # Compare models
-  brms::loo_compare(linMod1, polyMod1)
-  brms::loo_compare(linMod2, polyMod2)
-  brms::loo_compare(linMod3, polyMod3)
-  brms::loo_compare(linMod4, polyMod4)
+  brms::loo_compare(linMod1, polyMod1) # elpd = -1.3, se = 0.5
+  brms::loo_compare(linMod2, polyMod2) # ELPD = -19.6999, se = 9.5000
 }
 
 # baseline model
-FMod <- brm(formula = FRich2 ~ poly(AreaKM2, 2) + (AreaKM2|Archipelago) + absLat + Isolation + HPI, # accounting for island isolation, latitude, and associated human population
-            data = IslandData, family = 'gaussian', iter = 3000, chains = 4, seed = 4333, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))
-FModR <- brm(formula = FRich2 ~ R * AreaKM2 + (R|Archipelago) + absLat + Isolation + HPI, 
-             data = IslandData, family = 'gaussian', iter = 3000, chains = 4, seed = 2167, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))
-FModD <- brm(formula = FRich2 ~ D * AreaKM2 + (D|Archipelago) + absLat + Isolation + HPI,
-             data = IslandData, family = 'gaussian', iter = 3000, chains = 4, seed = 3412, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))
-FModH <- brm(formula = FRich2 ~ H * AreaKM2 + (H|Archipelago) + absLat + Isolation + HPI, 
-             data = IslandData, family = 'gaussian', iter = 3000, chains = 4, seed = 4987, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))
+FMod <- brm(formula = FRich2 ~ AreaKM2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, # accounting for island isolation, latitude, and associated human population
+            data = IslandDataScaled, family = 'gaussian', prior = priors, iter = 4000, chains = 4, seed = 4333, backend = 'cmdstanr', save_pars = save_pars(all = TRUE))
+# Adding complexity effects
+FCompMod1 <- add_criterion(brm(formula = FRich2 ~ (D * R * H * AreaKM2)^2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, 
+                               data = IslandDataScaled, family = 'gaussian', prior = priors, iter = 4000, chains = 4, seed = 2167, backend = 'cmdstanr', save_pars = save_pars(all = TRUE)), moment_match = TRUE, , reloo = TRUE, criterion = 'loo')
+FCompMod2 <- add_criterion(brm(formula = FRich2 ~ D * R * H * AreaKM2 + (AreaKM2||Archipelago) + absLat + Isolation + HPI, # Allowing for 4th order interactions between complexity terms and island area.
+                               data = IslandDataScaled, family = 'gaussian', prior = priors, iter = 4000, chains = 4, seed = 3450, backend = 'cmdstanr', save_pars = save_pars(all = TRUE)), moment_match = TRUE, , reloo = TRUE, criterion = 'loo')
+# verify the necessity of the 4-way interaction term
+brms::loo_compare(FCompMod1, FCompMod2) # Very little difference between two models -0.4, 0.2
 
 # Compare models using Bayes Factor comparison
-F_bfs <- bayesfactor_models(FModD, FModH, FModR, denominator = FMod, verbose = F)
+F_bfs <- bayesfactor_models(FCompMod1, denominator = FMod, verbose = F)
 print(as.matrix(F_bfs), show_names = TRUE)
-# Extract baseline model R2.
+# Extract model R2s.
 brms::bayes_R2(FMod)
+brms::bayes_R2(FCompMod1)
 
 # Extract posterior coefficients of the first polynomial slope coefficient
 # Species Richness
-SpDat <- data.frame(R = spread_draws(SpModR, b_R)[4],
-                    H = spread_draws(SpModH, b_H)[4],
-                    D = spread_draws(SpModD, b_D)[4])
+SpDat <- data.frame(R = spread_draws(SpCompMod1, b_R)[4],
+                    H = spread_draws(SpCompMod1, b_H)[4],
+                    D = spread_draws(SpCompMod1, b_D)[4])
 names(SpDat) <- c('R', 'H', 'D')
-SpDat <- melt(SpDat, variable.name = 'Metric', value.name = 'Slope')
+SpDat <- reshape2::melt(SpDat, variable.name = 'Metric', value.name = 'Slope')
 SpDat$Metric <- factor(SpDat$Metric, levels = c('D', 'H', 'R'))
 # Functional Richness
-FRDat <- data.frame(R = spread_draws(FModR, b_R)[4],
-                    H = spread_draws(FModH, b_H)[4],
-                    D = spread_draws(FModD, b_D)[4])
+FRDat <- data.frame(R = spread_draws(FCompMod1, b_R)[4],
+                    H = spread_draws(FCompMod1, b_H)[4],
+                    D = spread_draws(FCompMod1, b_D)[4])
 names(FRDat) <- c('R', 'H', 'D')
-FRDat <- melt(FRDat, variable.name = 'Metric', value.name = 'Slope')
+FRDat <- reshape2::melt(FRDat, variable.name = 'Metric', value.name = 'Slope')
 FRDat$Metric <- factor(FRDat$Metric, levels = c('D', 'H', 'R'))
 
 # Plot posterior coefficients for the main effects
@@ -444,7 +441,7 @@ ggplot(SpDat, aes(y = Metric, x = Slope, fill = Metric)) +
   xlab(NULL) +
   ylab(NULL) +
   scale_fill_manual(values = fish(n = 3, option = 'Prionace_glauca')) +
-  scale_x_continuous(labels = function(i) format(i, digits = 2), limits = c(-0.6, 0.4)) +
+  scale_x_continuous(labels = function(i) format(i, digits = 2), breaks = c(-1.2, -0.6, 0, 0.6, 1.2), limits = c(-1.2, 1.2)) +
   theme_bw() + theme(panel.grid.major = element_blank(),
                      panel.grid.minor = element_blank(),
                      axis.text.x = element_text(size = 30, colour = "black"), 
@@ -461,7 +458,7 @@ ggplot(FRDat, aes(y = Metric, x = Slope, fill = Metric)) +
   xlab(NULL) +
   ylab(NULL) +
   scale_fill_manual(values = fish(n = 3, option = 'Prionace_glauca')) +
-  scale_x_continuous(labels = function(i) format(i, digits = 2), limits = c(-0.2, 0.2)) +
+  scale_x_continuous(labels = function(i) format(i, digits = 2), breaks = c(-1.2, -0.6, 0, 0.6, 1.2), limits = c(-1.2, 1.2)) +
   theme_bw() + theme(panel.grid.major = element_blank(),
                      panel.grid.minor = element_blank(),
                      axis.text.x = element_text(size = 30, colour = "black"), 
@@ -472,16 +469,16 @@ ggplot(FRDat, aes(y = Metric, x = Slope, fill = Metric)) +
                      axis.line = element_line(color = 'black'))
 
 # Visualise conditional effects of area on species and functional richness
-SpA <- conditional_effects(SpMod)[[1]][,c('effect1__', 'estimate__', 'lower__', 'upper__')]; names(SpA) <- c('Area', 'mean', 'lower', 'upper')
-FA <- conditional_effects(FMod)[[1]][,c('effect1__', 'estimate__', 'lower__', 'upper__')]; names(FA) <- c('Area', 'mean', 'lower', 'upper')
+SpA <- brms::conditional_effects(SpMod)[[1]][,c('effect1__', 'estimate__', 'lower__', 'upper__')]; names(SpA) <- c('Area', 'mean', 'lower', 'upper')
+FA <- brms::conditional_effects(FMod)[[1]][,c('effect1__', 'estimate__', 'lower__', 'upper__')]; names(FA) <- c('Area', 'mean', 'lower', 'upper')
 
 #### Species Richness versus Area
 ggplot() +
   geom_ribbon(aes(x = Area, ymin = lower, ymax = upper), data = SpA, alpha = 0.4, fill = '#FDC718FF') +
-  geom_point(aes(x = AreaKM2, y = SpRich), data = IslandData, size = 5, col = '#FDC718FF') + 
+  geom_point(aes(x = AreaKM2, y = SpRich), data = IslandDataScaled, size = 5, col = '#FDC718FF') + 
   geom_line(aes(x = Area, y = mean), data = SpA, linetype = 'solid', linewidth = 4, col = '#191819FF') +
-  scale_x_continuous(breaks = c(-2, 0, 2, 4, 6), labels = function(i) format(exp(i), digits = 2)) +
-  scale_y_continuous(breaks = c(0, 0.5, 1, 1.5, 2), labels = function(i) format(exp(i), digits = 2)) +
+  scale_x_continuous(breaks = c(-2.1,0,2.2), labels = function(i) format(i*attr(IslandDataScaled$AreaKM2, 'scaled:scale') + attr(IslandDataScaled$AreaKM2, 'scaled:center'), digits = 2)) +
+  scale_y_continuous(breaks = c(-2.1,0,2.1), labels = function(i) format(i*attr(IslandDataScaled$SpRich, 'scaled:scale') + attr(IslandDataScaled$SpRich, 'scaled:center'), digits = 2)) +
   xlab(NULL) +
   ylab(NULL) +
   theme_bw() + theme(panel.grid.major = element_blank(),
@@ -496,10 +493,10 @@ ggplot() +
 # Functional Richness versus Area
 ggplot() +
   geom_ribbon(aes(x = Area, ymin = lower, ymax = upper), data = FA, alpha = 0.7, fill = '#FDC718FF') +
-  geom_point(aes(x = AreaKM2, y = FRich2), data = IslandData, size = 5, col = '#FDC718FF') + 
+  geom_point(aes(x = AreaKM2, y = FRich2), data = IslandDataScaled, size = 5, col = '#FDC718FF') + 
   geom_line(aes(x = Area, y = mean), data = FA, linetype = 'solid', linewidth = 4, col = '#490D07FF') +
-  scale_x_continuous(breaks = c(-2, 0, 2, 4, 6), labels = function(i) format(exp(i), digits = 2)) +
-  scale_y_continuous(breaks = c(0,0.1, 0.2, 0.3, 0.4), labels = function(i) format(i^(1/0.275), digits = 2)) +
+  scale_x_continuous(breaks = c(-2.1,0,2.2), labels = function(i) format(i*attr(IslandDataScaled$AreaKM2, 'scaled:scale') + attr(IslandDataScaled$AreaKM2, 'scaled:center'), digits = 2)) +
+  scale_y_continuous(breaks = c(-1.91,0,1.9), labels = function(i) format(i*attr(IslandDataScaled$FRich2, 'scaled:scale') + attr(IslandDataScaled$FRich2, 'scaled:center'), digits = 2, scientific = F)) +
   xlab(NULL) +
   ylab(NULL) +
   theme_bw() + theme(panel.grid.major = element_blank(),

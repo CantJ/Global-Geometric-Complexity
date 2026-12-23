@@ -2,29 +2,86 @@
 # complexity across terrestrial and marine habitats.
 #
 # Author: James Cant
-# Last Modified: June 2026
+# Last Modified: Dec 2026
 # ------------------------------------------------------------------------------------
 
-# Define monte carlo brms regression function
-MCbrm <- function(RHbf, DHbf, DRbf, dat, n) {
+# Define monte carlo INLA regression function with a Matern spatial field to account for spatial autocorrelation
+MCbrm <- function(dat, n) {
+  
+  # define spatial resolution
+  res <- L0/100
   
   # Extract random data sample
-  TmpData <- dat %>% dplyr::select(Lon, Lat, D, R2, H2) %>% collect() %>% sample_n(size = n, replace = FALSE) 
+  TmpData <- RawData %>% dplyr::select(Lon, Lat, D, R2, H2) %>% collect() %>% sample_n(size = N, replace = FALSE) 
+  
+  # Convert coordinates from metres to km once
+  TmpData$x <- TmpData$Lon / 1000
+  TmpData$y <- TmpData$Lat / 1000
+  
+  # Isolate point coordinates
+  coords <- cbind(TmpData$x, TmpData$y)
+  # Isolate only the handful of outer points
+  coords <- coords[chull(coords), , drop = FALSE]
+  
+  # Establish a spatial mesh around selected points.
+  mesh <- fm_mesh_2d(
+    loc.domain = coords,
+    max.edge = c(res * 2, res * 8),   # ~3.74 km inner, ~15 km outer
+    offset = c(res * 4, res * 15),    # ~7.5 km inner, ~28 km outer buffer
+    cutoff = res * 1.5,               # ~2.8 km minimum edge
+    max.n = c(2500, 1000)
+  )
+  
+  # Determine pairwise residuals between variables
+  sd_residRH <- sd(residuals(lm(R2 ~ H2, data = TmpData)), na.rm = TRUE)
+  sd_residHD <- sd(residuals(lm(H2 ~ D, data = TmpData)), na.rm = TRUE)
+  sd_residRD <- sd(residuals(lm(R2 ~ D, data = TmpData)), na.rm = TRUE)
+  
+  # Set up matérn SPDE fields with penalised Complexity (PC) priors at the desired resolution (2xres)
+  # Rugosity ~ Height range
+  spdeRH <- inla.spde2.pcmatern(
+    mesh = mesh,
+    prior.range =  c(res * 2, 0.05),
+    prior.sigma = c(sd_residRH, 0.05)
+  )
+  # Rugosity ~ Fractal Dimension
+  spdeRD <- inla.spde2.pcmatern(
+    mesh = mesh,
+    prior.range =  c(res * 2, 0.05),
+    prior.sigma = c(sd_residRD, 0.05)
+  )
+  # Height Range ~ Fractal Dimension
+  spdeHD <- inla.spde2.pcmatern(
+    mesh = mesh,
+    prior.range =  c(res * 2, 0.05),
+    prior.sigma = c(sd_residHD, 0.05)
+  )
   
   # Run Bayesian regression model for each pairwise combination
-  mod1 <- quiet(qbrms(formula = RHbf, family = gaussian(), data = TmpData))
-  mod2 <- quiet(qbrms(formula = DHbf, family = gaussian(), data = TmpData))
-  mod3 <- quiet(qbrms(formula = DRbf, family = gaussian(), data = TmpData))
+  mod1 <- quiet(bru(R2 ~ H2 + I(H2^2) + space(cbind(x, y), model = spdeRH), family = 'gaussian', data = TmpData))
+  mod2 <- quiet(bru(H2 ~ D + space(cbind(x, y), model = spdeHD), family = 'gaussian', data = TmpData))
+  mod3 <- quiet(bru(R2 ~ D + space(cbind(x, y), model = spdeRD), family = 'gaussian', data = TmpData))
   
   # Extract model fits
-  mod1R <- bayes_R2(mod1, verbose = F)[1]
-  mod2R <- bayes_R2(mod2, verbose = F)[1]
-  mod3R <- bayes_R2(mod3, verbose = F)[1]
+  R <- TmpData$R2
+  H <- TmpData$H2
+  mu1 <- mod1$summary.fitted.values$mean[seq_len(nrow(TmpData))]
+  mu2 <- mod2$summary.fitted.values$mean[seq_len(nrow(TmpData))]
+  mu3 <- mod3$summary.fitted.values$mean[seq_len(nrow(TmpData))]
+  mod1R <- cor(R[!is.na(R) & !is.na(mu1)], mu1[!is.na(R) & !is.na(mu1)])^2 
+  mod2R <- cor(H[!is.na(H) & !is.na(mu2)], mu2[!is.na(H) & !is.na(mu2)])^2 
+  mod3R <- cor(R[!is.na(R) & !is.na(mu3)], mu3[!is.na(R) & !is.na(mu3)])^2 
   
   # Predict complexity values using assessed relationship
-  pred1 <- conditional_effects(mod1)$H2 
-  pred2 <- conditional_effects(mod2)$D
-  pred3 <- conditional_effects(mod3)$D
+  pred1 <- predict(mod1,
+                   newdata = data.frame(H2 = seq(min(TmpData$H2, na.rm = TRUE), max(TmpData$H2, na.rm = TRUE), length.out = 100)),
+                   formula = ~ Intercept + H2 + I)$mean
+  pred2 <- predict(mod2,
+                   newdata = data.frame(D = seq(min(TmpData$D, na.rm = TRUE), max(TmpData$D, na.rm = TRUE), length.out = 100)),
+                   formula = ~ Intercept + D)$mean
+  pred3 <- predict(mod3,
+                   newdata = data.frame(D = seq(min(TmpData$D, na.rm = TRUE), max(TmpData$D, na.rm = TRUE), length.out = 100)),
+                   formula = ~ Intercept + D)$mean
 
   # Collate and return outputs
   return(list(RH = pred1, DH = pred2, DR = pred3, RH_R = mod1R, DH_R = mod2R, DR_R = mod3R))
@@ -288,42 +345,37 @@ gc()
                        legend.box.background = element_rect(colour = "black")))
 
 # Next determine the most appropriate model structure for each of the pairwise comparisons.
-if(FirstRun == TRUE){
+if(FirstRun == FALSE){
   # Extract random data sample
   TmpData <- RawData %>% dplyr::select(Lon, Lat, D, R2, H2) %>% collect() %>% sample_n(size = N, replace = FALSE)
   
   # Compare linear and non-linear formats for each pairwise complexity variable combination (using a quick brms run-through)
   # Rugosity versus Height Range
-  RH_brm_mod <- qbrms(formula = R2 ~ H2 + Lat + Lon, family = gaussian(), # GPS details included as fixed effects variables to accommodate spatial autocorrelation
+  RH_brm_mod <- qbrms(formula = R2 ~ H2, family = gaussian(), # GPS details included as fixed effects variables to accommodate spatial autocorrelation
                       data = TmpData)
-  RH_brm_mod2 <- qbrms(formula = R2 ~ H2 + I(H2^2) + Lat + Lon, family = gaussian(),
+  RH_brm_mod2 <- qbrms(formula = R2 ~ H2 + I(H2^2), family = gaussian(),
                       data = TmpData)
   # Height Range versus Fractal Dimension
-  DH_brm_mod <- qbrms(formula = H2 ~ D + Lat + Lon, family = gaussian(),
+  DH_brm_mod <- qbrms(formula = H2 ~ D, family = gaussian(),
                                   data = TmpData)
-  DH_brm_mod2 <- qbrms(formula = H2 ~ D + I(D^2) + Lat + Lon, family = gaussian(),
+  DH_brm_mod2 <- qbrms(formula = H2 ~ D + I(D^2), family = gaussian(),
                                    data = TmpData)
   # Rugosity versus Fractal Dimension
-  DR_brm_mod <- qbrms(formula = R2 ~ D + Lat + Lon, family = gaussian(),
+  DR_brm_mod <- qbrms(formula = R2 ~ D, family = gaussian(),
                                   data = TmpData)
-  DR_brm_mod2 <- qbrms(formula = R2 ~ D + I(D^2) + Lat + Lon, family = gaussian(),
+  DR_brm_mod2 <- qbrms(formula = R2 ~ D + I(D^2), family = gaussian(),
                                    data = TmpData)
   
   # Access model fit
-  qbrms::loo_compare(RH_brm_mod, RH_brm_mod2) # Non-linear is a significantly better fit
+  qbrms::loo_compare(RH_brm_mod, RH_brm_mod2) # Non-linear is a significantly better fit.
   qbrms::loo_compare(DH_brm_mod, DH_brm_mod2) # No significant difference between fits, linear will be used as it is a simpler model
   qbrms::loo_compare(DR_brm_mod, DR_brm_mod2) # No significant difference between fits, linear will be used as it is a simpler model
 }
 
-# Store most appropriate model structure 
-RH_mod <- bf(R2 ~ H2 + I(H2^2) + Lat + Lon)
-DH_mod <- bf(H2 ~ D + Lat + Lon)
-DR_mod <- bf(R2 ~ D + Lat + Lon)
-
 #--- Run pairwise analyses
 # Evaluate relationship using Monte Carlo Resampling
 modList <- lapply(1:mcSim, function(x) { print(x)
-  MCbrm(RHbf = RH_mod, DHbf = DH_mod, DRbf = DR_mod, dat = RawData, n = N) })
+  MCbrm(dat = RawData, n = N) })
 saveRDS(modList, paste0(FilePath, "modList.rds")) # save as a checkpoint
 
 # Extract R squared statistics
@@ -332,36 +384,27 @@ DH_R <- CI95(unlist(lapply(modList,'[[', 'DH_R')))
 DR_R <- CI95(unlist(lapply(modList,'[[', 'DR_R')))
 
 # Extract predicted relationships for plotting
-RH <- do.call(rbind, lapply(modList, '[[', 'RH')) %>% arrange(H2); names(RH) <- c('H2','R2','Lower','Upper') # Rugosity and Height Range
-DH <- do.call(rbind, lapply(modList, '[[', 'DH')) %>% arrange(D); names(DH) <- c('D','H2','Lower','Upper') # Fractal Dimension and Height Range
-DR <- do.call(rbind, lapply(modList, '[[', 'DR')) %>% arrange(D); names(DR) <- c('D','R2','Lower','Upper') # Fractal Dimension and Rugosity
+RH <- do.call(rbind, lapply(modList, '[[', 'RH')) %>% apply(MARGIN = 2, CI95) %>% t() %>% as.data.frame() %>% mutate(H = seq(min(plotdata$H2, na.rm = TRUE), max(plotdata$H2, na.rm = TRUE), length.out = 100)); names(RH) <- c('R', 'Lower', 'Upper', 'H') # Rugosity and Height Range
+DH <- do.call(rbind, lapply(modList, '[[', 'DH')) %>% apply(MARGIN = 2, CI95) %>% t() %>% as.data.frame() %>% mutate(D = seq(min(plotdata$D, na.rm = TRUE), max(plotdata$D, na.rm = TRUE), length.out = 100)); names(DH) <- c('H', 'Lower', 'Upper', 'D') # Fractal Dimension and Height Range
+DR <- do.call(rbind, lapply(modList, '[[', 'DR')) %>% apply(MARGIN = 2, CI95) %>% t() %>% as.data.frame() %>% mutate(D = seq(min(plotdata$D, na.rm = TRUE), max(plotdata$D, na.rm = TRUE), length.out = 100)); names(DR) <- c('R', 'Lower', 'Upper', 'D') # Fractal Dimension and Rugosity
 
 # Add details to plots
 # Rugosity and Height Range
 # determine smoothed relationships
-RH$LowerSmooth <- predict(loess(Lower ~ H2, data = RH), RH$H2)
-RH$UpperSmooth <- predict(loess(Upper ~ H2, data = RH), RH$H2)
-RH$MeanSmooth <- predict(loess(R2 ~ H2, data = RH), RH$H2)
 RH_plot +
-  geom_ribbon(aes(x = H2, ymin = LowerSmooth, ymax = UpperSmooth), fill = 'red', alpha = 0.2, data = RH, inherit.aes = FALSE) +
-  geom_line(aes(x = H2, y = MeanSmooth), col = 'red', linewidth = 2, data = RH, inherit.aes = FALSE)
+  geom_ribbon(aes(x = H, ymin = Lower, ymax = Upper), fill = 'red', alpha = 0.2, data = RH, inherit.aes = FALSE) +
+  geom_line(aes(x = H, y = R), col = 'red', linewidth = 1, data = RH, inherit.aes = FALSE)
 
 # Fractal Dimension and Height range
 # determine smoothed relationships
-DH$LowerSmooth <- predict(loess(Lower ~ D, data = DH), DH$D)
-DH$UpperSmooth <- predict(loess(Upper ~ D, data = DH), DH$D)
-DH$MeanSmooth <- predict(loess(H2 ~ D, data = DH), DH$D)
 DH_plot +
-  geom_ribbon(aes(x = D, ymin = LowerSmooth, ymax = UpperSmooth), fill = 'red', alpha = 0.2, data = DH, inherit.aes = FALSE) +
-  geom_line(aes(x = D, y = MeanSmooth), col = 'red', linewidth = 2, data = DH, inherit.aes = FALSE)
+  geom_ribbon(aes(x = D, ymin = Lower, ymax = Upper), fill = 'red', alpha = 0.2, data = DH, inherit.aes = FALSE) +
+  geom_line(aes(x = D, y = H), col = 'red', linewidth = 1, data = DH, inherit.aes = FALSE)
 
 # Fractal Dimension and Height Range
 # determine smoothed relationships
-DR$LowerSmooth <- predict(loess(Lower ~ D, data = DR), DR$D)
-DR$UpperSmooth <- predict(loess(Upper ~ D, data = DR), DR$D)
-DR$MeanSmooth <- predict(loess(R2 ~ D, data = DR), DR$D)
 DR_plot +
-  geom_ribbon(aes(x = D, ymin = LowerSmooth, ymax = UpperSmooth), fill = 'red', alpha = 0.2, data = DR, inherit.aes = FALSE) +
-  geom_line(aes(x = D, y = MeanSmooth), col = 'red', linewidth = 2, data = DR, inherit.aes = FALSE)
+  geom_ribbon(aes(x = D, ymin = Lower, ymax = Upper), fill = 'red', alpha = 0.2, data = DR, inherit.aes = FALSE) +
+  geom_line(aes(x = D, y = R), col = 'red', linewidth = 1, data = DR, inherit.aes = FALSE)
 
 # ----------------------------------------------------- End of Code ---------------------------------

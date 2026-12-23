@@ -3,7 +3,7 @@
 # The ecosystem classification used follows the typology outlined in Keith et al. (2022) Nature.
 # The Land Use classifications have been derived from the Land Cover 2020 data product from the Copernicus Climate Change service
 
-# Date last modified: June 2026
+# Date last modified: Dec 2026
 # Primary Author: James Cant
 # -----------------------------------------------------------------------------------------
 
@@ -255,9 +255,11 @@ EcoModD <- multinom(EcosystemType ~ D_scaled, data = EcoDatSample, maxit = 500)
 EcoModR <- multinom(EcosystemType ~ R_scaled, data = EcoDatSample, maxit = 500)
 # Repeat model without structural metrics to generate baseline null model.
 null_EcoMod <- multinom(EcosystemType ~ 1, data = EcoDatSample, maxit = 500)
-# Use Likelihood Ratio Test to determine if structural metrics explain a significant amount of variance compared to null model
-lmtest::lrtest(null_EcoMod, EcoModD, EcoModR, EcoMod)
-AIC(EcoModD, EcoModR, EcoMod)
+# Use Likelihood Ratio Test to determine the magnitude of variance explain by the selected structural metrics compared to null model
+anova(null_EcoMod, EcoModR, EcoModD, EcoMod, test = 'Chisq')
+pR2(EcoMod) # 5.750410395123273232798e-02
+pR2(EcoModD) # 3.886009343852081521220e-02
+pR2(EcoModR) # 1.959932202344616403167e-02
 
 ## Land Use types
 # Isolate data samples to not overwhelm computational system
@@ -268,17 +270,22 @@ LUDatSample <- LandUseDat %>%
 
 # Removed unused factor levels
 LUDatSample$LandUse <- droplevels(LUDatSample$LandUse)
+# Scale complexity variables
+LUDatSample$D_scaled <- scale(LUDatSample$D, center = T, scale = T)
+LUDatSample$R_scaled <- scale(LUDatSample$R, center = T, scale = T)
 
 # Fit multinomial logistic model
-LUMod <- multinom(LandUse ~ D + R, data = LUDatSample)
+LUMod <- multinom(LandUse ~ D_scaled + R_scaled, data = LUDatSample)
 # Explore effect of dropping terms
-LUModD <- multinom(LandUse ~ D, data = LUDatSample)
-LUModR <- multinom(LandUse ~ R, data = LUDatSample)
+LUModD <- multinom(LandUse ~ D_scaled, data = LUDatSample)
+LUModR <- multinom(LandUse ~ R_scaled, data = LUDatSample)
 # Repeat model without structural metrics to generate baseline null model.
 null_LUMod <- multinom(LandUse ~ 1, data = LUDatSample)
 # Use Likelihood Ratio Test to determine if structural metrics explain a significant amount of variance compared to null model
-lmtest::lrtest(null_LUMod, LUModD, LUModR, LUMod)
-AIC(LUModD, LUModR, LUMod)
+anova(null_LUMod, LUModR, LUModD, LUMod, test = "Chisq")
+pR2(LUMod) # 3.891377876183088613260e-02
+pR2(LUModD) # 6.720153936112582826468e-03
+pR2(LUModR) # 3.242978918583483416427e-02
 
 
 ###############################
